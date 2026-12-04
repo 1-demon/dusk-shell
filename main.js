@@ -23,7 +23,7 @@ app.commandLine.appendSwitch('renderer-process-limit', '1');
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('in-process-gpu');
 // V8 'lite' mode: no optimising compiler; Dusk's scripts are tiny, and it saves memory in every process
-app.commandLine.appendSwitch('js-flags', '--lite-mode --max-old-space-size=96');
+app.commandLine.appendSwitch('js-flags', '--lite-mode --max-old-space-size=256');   // a cap, not a reservation: too low a cap crashed the shared renderer
 app.commandLine.appendSwitch('disable-site-isolation-trials');
 // CalculateNativeWinOcclusion: Chromium stops drawing windows it thinks are covered, and the often-hidden
 // overlay sometimes stayed blank after being shown again (menus opened invisibly)
@@ -445,7 +445,7 @@ app.whenReady().then(async () => {
   W.dock.setAlwaysOnTop(true, 'pop-up-menu');
   W.overlay.setAlwaysOnTop(true, 'screen-saver');
   // page errors go to dusk.log too, not just the hidden devtools console
-  for (const w of Object.values(W)) w.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') process.emit('uncaughtException', new Error(`[${e.sourceId?.split('/').pop()}:${e.lineNumber}] ${e.message}`)); });
+  for (const w of Object.values(W)) w.webContents.on('console-message', (e) => { if (e.level === 'error') process.emit('uncaughtException', new Error(`[${e.sourceId?.split('/').pop()}:${e.lineNumber}] ${e.message}`)); });
   if (!overlayMode) W.overlay.hide();   // opening the other windows from it makes it show itself
   W.dock.setIgnoreMouseEvents(true, { forward: true });   // transparent edges pass clicks through
 
@@ -508,9 +508,12 @@ app.whenReady().then(async () => {
     if (inX && c.y >= y + height - 2 && !N.mouseDown()) show = true;   // not while dragging a window
     else if (overDock || menuUp) show = dockShown;
     else {
-      const r = app ? appRect(app) : null;
+      // like the top bar: hidden whenever any open app window reaches the dock's strip, focused or not
       const zone = phys(x, y + height - DOCK_RESERVE, width, DOCK_RESERVE);
-      show = !(r && r.bottom > zone.y && r.right > zone.x && r.left < zone.x + zone.width && r.top < zone.y + zone.height);
+      show = !dockItems.some((it) => it.windows.some((w) => {
+        const r = appRect(w.hwnd);
+        return r && r.bottom > zone.y && r.right > zone.x && r.left < zone.x + zone.width && r.top < zone.y + zone.height;
+      }));
     }
     if (show !== dockShown) { dockShown = show; slideDock(); }
 
@@ -575,9 +578,13 @@ app.whenReady().then(async () => {
   // Win key / Alt+Tab routing lives only as long as Dusk does, so Windows' own keys work after quitting
   // AutoHotkey v2 routes Win / Alt+Tab to Dusk (keys/dusk-keys.ahk); found in its usual install places
   const ahk = [path.join(process.env.LOCALAPPDATA || '', 'Programs/AutoHotkey/v2/AutoHotkey64.exe'), path.join(process.env.ProgramFiles || '', 'AutoHotkey/v2/AutoHotkey64.exe')].find((p) => fs.existsSync(p));
-  if (ahk) global.keys = spawn(ahk, [path.join(__dirname, 'keys', 'dusk-keys.ahk')], { stdio: 'ignore' });
-  else console.error('AutoHotkey v2 not found: Win key and Alt+Tab stay as Windows has them');
-  global.keys?.on('error', () => {});
+  // if the key script ever dies, the Win key would open Windows' own Start menu: bring it straight back
+  const startKeys = () => {
+    global.keys = spawn(ahk, [path.join(__dirname, 'keys', 'dusk-keys.ahk')], { stdio: 'ignore' });
+    global.keys.on('error', () => {});
+    global.keys.on('exit', () => { if (!quitting) setTimeout(startKeys, 500); });
+  };
+  if (ahk) startKeys(); else console.error('AutoHotkey v2 not found: Win key and Alt+Tab stay as Windows has them');
   setInterval(() => { N.setTaskbarVisible(false); pin(); }, 1000);
   setInterval(refreshWindows, 1000);   // the dock loop below also refreshes the moment focus changes
   const poll = async () => {
@@ -592,7 +599,9 @@ app.whenReady().then(async () => {
   // monitor plugged in or removed: simplest correct response is a fresh start.
   // (not 'display-metrics-changed': our own bars change the work area and would loop)
   let relaunchT;
-  const relayout = () => { clearTimeout(relaunchT); relaunchT = setTimeout(() => { app.relaunch(); app.quit(); }, 1500); };
+  const layoutSig = () => screen.getAllDisplays().map((s) => s.id + ':' + JSON.stringify(s.bounds)).sort().join('|');
+  const startSig = layoutSig();
+  const relayout = () => { clearTimeout(relaunchT); relaunchT = setTimeout(() => { if (layoutSig() === startSig) { N.setTaskbarVisible(false); pin(); return; } restartDusk('displays changed'); }, 2500); };
   screen.on('display-added', relayout); screen.on('display-removed', relayout);
 
   // keys arrive from dusk-keys.ahk as Ctrl+Alt+Shift+F13..F18 (Windows won't let apps take Win/Alt+Tab directly)
@@ -714,11 +723,22 @@ ipcMain.on('vol:set', (_e, v) => helper.call('setvol', v).then((r) => broadcast(
 ipcMain.on('vol:mute', () => helper.call('mute').then((r) => broadcast('vol', r)).catch(() => {}));
 ipcMain.on('media', (_e, k) => N.mediaKey(k));
 
+// restart without ever handing the screen back to Windows' taskbar in between
+let quitting = false, relaunching = false;
+function restartDusk(why) {
+  process.emit('uncaughtException', new Error('restarting: ' + why));
+  relaunching = true; app.relaunch(); app.quit();
+}
+// all Dusk pages share one renderer: if it dies, everything Dusk draws vanishes and plain Windows shows through
+app.on('render-process-gone', (_e, _wc, d) => { if (!quitting) restartDusk('renderer ' + d.reason); });
+app.on('child-process-gone', (_e, d) => { if (!quitting && d.type !== 'Utility' && d.reason !== 'clean-exit') restartDusk(d.type + ' ' + d.reason); });
+app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => {
+  quitting = true;
   globalShortcut.unregisterAll();
   for (const [n, w] of Object.entries(W)) if ((n.startsWith('bar') || n === 'dock') && !w.isDestroyed()) N.appbarRemove(hwndOf(w));
-  N.setTaskbarAutoHide(false); N.setTaskbarVisible(true);   // give Windows its taskbar back when Dusk exits
-  try { setBanners(false); } catch {}                         // and its own notification pop-ups
+  if (!relaunching) { N.setTaskbarAutoHide(false); N.setTaskbarVisible(true); }   // give Windows its taskbar back when Dusk exits (not on a quick restart)
+  if (!relaunching) try { setBanners(false); } catch {}                         // and its own notification pop-ups
   try { global.keys?.kill(); } catch {}
   helper.stop();
 });

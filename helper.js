@@ -6,7 +6,9 @@ let proc, buf = '', nextId = 1;
 const pending = new Map();
 
 function start() {
+  buf = '';
   proc = spawn(path.join(__dirname, 'helper', 'dusk-helper.exe'), [], { windowsHide: true });
+  proc.stdin.on('error', () => {});   // writing to a helper that just died must not crash Dusk
   proc.on('error', () => {});   // a missing exe shows up as 'exit' below, which retries
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', (d) => {
@@ -31,7 +33,10 @@ function start() {
 function call(cmd, arg) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
-    pending.set(id, { resolve, reject });
+    // a stuck request must not leave its caller (and the menu it opens) waiting forever
+    const t = setTimeout(() => { pending.delete(id); reject(new Error('helper timeout: ' + cmd)); }, 8000);
+    pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    if (!proc?.stdin.writable) return pending.get(id).reject(new Error('helper not running'));
     proc.stdin.write(JSON.stringify({ id, cmd, arg }) + '\n');
   });
 }
