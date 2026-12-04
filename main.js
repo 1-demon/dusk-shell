@@ -171,6 +171,7 @@ function dockClick(key) {
 
 // ---------- overlay (launcher, switcher, control centre, menus) ----------
 async function openOverlay(mode, data = {}) {
+  global.lastOverlayAt = Date.now();
   // Clicking the button of a panel that's open: the press already closed it (it lost focus), so the
   // release that completes the click must not open it again.
   const key = mode + ':' + (data.x != null ? Math.round(data.x) : '');
@@ -251,7 +252,12 @@ setInterval(() => {
 const boost = () => { for (const p of app.getAppMetrics()) try { os.setPriority(p.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {} try { global.keys && os.setPriority(global.keys.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {} };
 setTimeout(boost, 5000); setInterval(boost, 60000);
 // The renderer (which draws the launcher and Alt+Tab) is left alone: paging it back in made them slow to appear.
-setInterval(() => { if (!overlayMode) for (const p of app.getAppMetrics()) if (p.type !== 'Tab') N.trim(p.pid); }, 45000);
+// hand unused memory back to Windows; the page process only after 3 idle minutes, so menus you use often stay instant
+setInterval(() => {
+  if (overlayMode) return;
+  const idle = Date.now() - (global.lastOverlayAt || 0) > 180000;
+  for (const p of app.getAppMetrics()) if (p.type !== 'Tab' || idle) N.trim(p.pid);
+}, 45000);
 const lastClosed = { key: null, at: 0 };   // which panel (and the button position it opened from)
 function closeOverlay() {
   lastClosed.key = overlayKey; lastClosed.at = Date.now();
@@ -726,7 +732,7 @@ ipcMain.on('media', (_e, k) => N.mediaKey(k));
 // restart without ever handing the screen back to Windows' taskbar in between
 let quitting = false, relaunching = false;
 function restartDusk(why) {
-  process.emit('uncaughtException', new Error('restarting: ' + why));
+  try { fs.appendFileSync(path.join(DATA, 'dusk.log'), new Date().toISOString() + ' restarting: ' + why + '\n'); } catch {}
   relaunching = true; app.relaunch(); app.quit();
 }
 // all Dusk pages share one renderer: if it dies, everything Dusk draws vanishes and plain Windows shows through
