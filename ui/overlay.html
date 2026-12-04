@@ -1,0 +1,366 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="common.css">
+<style>
+  #catch { position: fixed; inset: 0; }
+  /* the backdrop is a tiny screenshot stretched up, which blurs it for free; a CSS blur filter over the
+     whole screen is very slow without the GPU. The dark layer replaces the old brightness filter. */
+  #backdrop { position: fixed; inset: 0; background: center/cover no-repeat; opacity: 0; }
+  #backdrop::after { content: ''; position: absolute; inset: 0; background: rgba(10, 8, 20, .5); }
+  .show-bg #backdrop { opacity: 1; }
+  body.dim { background: rgba(8, 6, 16, .6); }
+  .panel { position: fixed; }   /* no open animation: each frame would redraw the full-screen overlay on the CPU */
+  .hidden { display: none !important; }
+
+  /* menus */
+  .menu { min-width: 230px; padding: 6px; border-radius: 14px; }
+  .menu .mi { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; white-space: nowrap; }
+  .menu .mi:hover { background: rgba(247,166,203,.16); }
+  .menu .mi svg { color: var(--dim); flex: none; }
+  .menu .sep { height: 1px; background: var(--line); margin: 5px 8px; }
+
+  /* confirm */
+  #confirm { left: 50%; top: 40%; transform: translate(-50%, -50%); width: 340px; padding: 26px; text-align: center; animation: none; }
+  #confirm p { font-size: 15px; font-weight: 500; margin-bottom: 20px; }
+  .btns { display: flex; gap: 10px; justify-content: center; }
+  .btn { padding: 8px 18px; border-radius: 10px; background: var(--hover); font-weight: 500; }
+  .btn:hover { background: rgba(255,255,255,.14); }
+  .btn.primary { background: var(--accent); color: #1a1226; }
+  .btn.primary:hover { filter: brightness(1.08); }
+
+  /* launcher */
+  #launcher { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(980px, 86vw); height: min(680px, 78vh);
+              display: flex; flex-direction: column; padding: 26px 28px 18px; animation: none; }
+#search { display: flex; align-items: center; gap: 14px; padding: 0 20px; height: 60px; border-radius: 20px; background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.04)); border: 1px solid var(--line); transition: border-color .15s, box-shadow .15s; }
+#search:focus-within { border-color: rgba(247,166,203,.55); box-shadow: 0 0 0 4px rgba(247,166,203,.12), 0 10px 30px rgba(5,3,14,.35); }
+#search:focus-within svg { color: var(--accent); }
+.kbd { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 11px; white-space: nowrap; }
+.kbd b { font-weight: 500; padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,.07); border: 1px solid var(--line); color: var(--dim); }
+#lhead { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 6px 0; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+.app mark { background: none; color: var(--accent); font-weight: 600; }
+.empty { grid-column: 1/-1; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 90px; color: var(--faint); }
+.empty b { color: var(--dim); font-weight: 500; font-size: 15px; }
+  #search svg { color: var(--dim); }
+#q { flex: 1; background: none; border: 0; outline: 0; color: var(--text); font: 300 19px Inter; letter-spacing: .01em; caret-color: var(--accent); }
+  #q::placeholder { color: var(--faint); }
+  #apps { flex: 1; overflow-y: auto; margin-top: 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); grid-auto-rows: 118px; gap: 6px; padding: 4px; }
+  #apps::-webkit-scrollbar { width: 6px; } #apps::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 3px; }
+  .app { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: 16px; padding: 8px; text-align: center; }
+  .app img { width: 52px; height: 52px; object-fit: contain; transition: transform .15s; }   /* no drop-shadow: 100+ of them is slow to paint */
+  .app span { font-size: 12px; line-height: 1.25; max-height: 2.5em; overflow: hidden; color: rgba(244,241,251,.88); }
+  .app:hover, .app.sel { background: rgba(255,255,255,.08); }
+  .app:hover img, .app.sel img { transform: scale(1.08); }
+  .app.sel { box-shadow: inset 0 0 0 1.5px rgba(247,166,203,.6); }
+  #lfoot { display: flex; justify-content: space-between; color: var(--faint); font-size: 11.5px; padding: 10px 6px 0; }
+  #lfoot button:hover { color: var(--text); }
+
+  /* switcher */
+  #switcher { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 22px; max-width: 92vw; display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; animation: none; }
+  .win { width: 230px; padding: 10px; border-radius: 16px; transition: background .12s; }
+  .win .thumb { height: 140px; border-radius: 10px; background: rgba(0,0,0,.3) center/contain no-repeat; margin-bottom: 10px; }
+  .win .lbl { display: flex; align-items: center; gap: 8px; }
+  .win .lbl img { width: 20px; height: 20px; }
+  .win .lbl span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+  .win.sel { background: rgba(247,166,203,.18); box-shadow: inset 0 0 0 1.5px rgba(247,166,203,.55); }
+
+  /* control centre */
+  #control { width: 350px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .tile { background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .tile h4 { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin-bottom: 10px; }
+  input[type=range] { -webkit-appearance: none; flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--p, 50%), rgba(255,255,255,.12) var(--p, 50%)); outline: 0; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tg { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.06); border: 1px solid var(--line); text-align: left; }
+  .tg .c { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.1); flex: none; }
+  .tg.on .c { background: var(--accent); color: #1a1226; }
+  .tg b { display: block; font-weight: 500; font-size: 12.5px; } .tg small { color: var(--dim); font-size: 11px; }
+  .tg:hover { background: rgba(255,255,255,.1); }
+  .power { display: flex; justify-content: space-between; }
+  .power button { width: 72px; padding: 10px 0 8px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
+  .power button:hover { background: var(--hover); color: var(--text); }
+  #cmedia .art { width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(135deg, var(--accent), var(--warm)); color: #1a1226; flex: none; }
+  #cmedia .meta { flex: 1; min-width: 0; }
+  #cmedia .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #cmedia .a { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* calendar + about */
+  #calendar { width: 330px; padding: 18px; }
+  #calendar .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-weight: 600; }
+  #calendar .grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 4px; text-align: center; }
+  #calendar .grid span { height: 34px; line-height: 34px; width: 34px; margin: 0 auto; border-radius: 50%; font-size: 13px; }
+  #calendar .grid .h { color: var(--faint); font-size: 11px; }
+  #calendar .grid .today { background: var(--accent); color: #1a1226; font-weight: 600; }
+  #calendar .grid .dim { color: var(--faint); }
+  #about { left: 50%; top: 42%; transform: translate(-50%, -50%); width: 380px; padding: 30px; text-align: center; animation: none; }
+  #about h2 { font-weight: 300; font-size: 30px; letter-spacing: .3em; margin: 14px 0 4px; margin-right: -.3em; }
+  #about .v { color: var(--dim); margin-bottom: 18px; }
+  #about dl { text-align: left; display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font-size: 12.5px; }
+  #about dt { color: var(--dim); }
+  /* fully transparent pixels let clicks fall through to the desktop; 1% black is invisible but catches them */
+  body.modal #catch { background: rgba(0,0,0,.01); }
+  /* pop-up animation (drawn by the graphics card) */
+  @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
+  @keyframes fade { from { opacity: 0; } }
+  .panel:not(.hidden) { animation: pop .09s ease-out; }   /* short: drawn on the CPU, it has to finish fast */
+  /* tray: apps running in the background, as icon tiles */
+  #tray { width: 300px; padding: 14px; }
+  #tray .th { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 500; margin: 0 4px 10px; }
+  #tgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .ti { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 6px 10px; border-radius: 14px; text-align: center; }
+  .ti:hover { background: var(--hover); }
+  .ti img, .ti .ph { width: 34px; height: 34px; object-fit: contain; transition: transform .15s; }
+  .ti:hover img { transform: scale(1.08); }
+  .ti span { font-size: 11.5px; line-height: 1.25; color: rgba(244,241,251,.85); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ti .q { position: absolute; top: 5px; right: 5px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(255,90,110,.18); color: #ff8fa0; font-size: 13px; line-height: 20px; opacity: 0; transition: opacity .12s; }
+  .ti:hover .q { opacity: 1; }
+  .ti .q:hover { background: rgba(255,90,110,.4); color: #fff; }
+  .tnone { grid-column: 1/-1; text-align: center; color: var(--faint); padding: 18px 0; }
+</style></head>
+<body>
+<div id="backdrop"></div>
+<div id="catch"></div>
+
+<div id="menu" class="panel glass menu hidden"></div>
+<div id="confirm" class="panel glass hidden"><p id="cq"></p><div class="btns"><button class="btn" id="cno">Cancel</button><button class="btn primary" id="cyes">Continue</button></div></div>
+
+<div id="launcher" class="panel glass hidden">
+  <div id="search"><span id="sicon"></span><input id="q" placeholder="Search apps…" spellcheck="false"><div class="kbd"><b>↵</b>open<b>esc</b>close</div></div>
+  <div id="lhead"><span id="ltitle">All apps</span><span id="lsub"></span></div>
+  <div id="apps"></div>
+  <div id="lfoot"><span id="count"></span><button id="rescan">Rescan apps</button></div>
+</div>
+
+<div id="switcher" class="panel glass hidden"></div>
+
+<div id="control" class="panel glass hidden">
+  <div class="tile"><h4>Sound</h4><div class="row"><button class="icon-btn" id="cmute"></button><input type="range" id="cvol" min="0" max="100"><span id="cpct" style="width:34px;text-align:right;color:var(--dim)"></span></div></div>
+  <div class="tile hidden" id="cmedia"><div class="row"><div class="art" id="cart"></div><div class="meta"><div class="t" id="cmt"></div><div class="a" id="cma"></div></div>
+    <button class="icon-btn" data-k="prev"></button><button class="icon-btn" data-k="playpause" id="cpp"></button><button class="icon-btn" data-k="next"></button></div></div>
+  <div class="toggles">
+    <button class="tg" id="tnet"><span class="c" id="tnetI"></span><span><b id="tnetT">Network</b><small id="tnetS"></small></span></button>
+    <button class="tg" id="twid"><span class="c" id="twidI"></span><span><b>Widgets</b><small id="twidS"></small></span></button>
+    <button class="tg" id="twal"><span class="c" id="twalI"></span><span><b>Wallpaper</b><small>Change…</small></span></button>
+    <button class="tg" id="tset"><span class="c" id="tsetI"></span><span><b>Settings</b><small>System</small></span></button>
+  </div>
+  <div class="tile power">
+    <button data-a="lock"></button><button data-a="sleep"></button><button data-a="restart" data-c="Restart now?"></button><button data-a="shutdown" data-c="Shut down now?"></button>
+  </div>
+</div>
+
+<div id="calendar" class="panel glass hidden"><div class="head"><button class="icon-btn" id="cprev">‹</button><span id="cmon"></span><button class="icon-btn" id="cnext">›</button></div><div class="grid" id="cgrid"></div></div>
+<div id="about" class="panel glass hidden"></div>
+<div id="tray" class="panel glass hidden"><div class="th">Background apps</div><div id="tgrid"></div></div>
+
+<script src="icons.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const panels = ['menu', 'confirm', 'launcher', 'switcher', 'control', 'calendar', 'about', 'tray'];
+let mode = null, data = {}, cfg = {}, vol = { v: 0, m: false }, media = null, net = null;
+const close = () => dusk.send('overlay:close');
+const act = (a, arg) => dusk.send('action', a, arg);
+
+// Menus, control centre and calendar are 'light': the rest of the screen stays fully transparent, so clicks
+// outside them reach whatever is underneath, and main closes them on that press. Dialogs, the launcher and the
+// switcher are 'modal': a near-invisible layer catches outside clicks instead.
+const modal = ['confirm', 'launcher', 'switcher', 'about'];
+function show(id) {
+  panels.forEach((p) => $(p).classList.toggle('hidden', p !== id));
+  document.body.classList.toggle('modal', modal.includes(id));
+  // after the caller has positioned the panel: tell main where it is, so it knows which presses are outside
+  queueMicrotask(() => { const r = id && $(id).getBoundingClientRect(); dusk.send('overlay:rect', r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null); });
+}
+// any press outside a panel closes it right away (left or right button)
+$('catch').onmousedown = close;
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+dusk.on('config', (c) => { cfg = c; syncControl(); });
+// images arrive just after the overlay opens, so it appears instantly
+let thumbs = {};   // window previews, sent ahead of time by the main process
+dusk.on('thumbs', (t) => (thumbs = t));
+dusk.on('overlay:img', (backdrop) => {
+  if (backdrop) { $('backdrop').style.backgroundImage = `url(${backdrop})`; document.body.classList.add('show-bg'); }
+});
+dusk.on('overlay', (m, d) => {
+  mode = m; data = d || {};
+  document.body.classList.toggle('show-bg', !!data.backdrop);
+  document.body.classList.toggle('dim', m === 'switcher' || m === 'launcher');   // plain dim instead of a slow screenshot blur
+  if (data.backdrop) $('backdrop').style.backgroundImage = `url(${data.backdrop})`;
+  if (!m) { show(null);
+    requestAnimationFrame(() => requestAnimationFrame(() => dusk.send('overlay:cleared'))); return; }
+  ({ menu, launcher, switcher, control, calendar: cal, about, tray })[m]?.();
+});
+
+// ---------- menus & confirm ----------
+function menu() {
+  const el = $('menu');
+  el.innerHTML = data.items.map((it, i) => it === '-' ? '<div class="sep"></div>' :
+    `<div class="mi" data-i="${i}">${I[it.icon] ? I[it.icon](15) : ''}<span>${it.label}</span></div>`).join('');
+  show('menu');
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.min(data.x, innerWidth - w - 8) + 'px';
+  el.style.top = (data.up ? data.y - h : Math.min(data.y, innerHeight - h - 8)) + 'px';
+  el.onclick = (e) => {
+    const mi = e.target.closest('.mi'); if (!mi) return;
+    const it = data.items[+mi.dataset.i];
+    if (it.action === 'about') return about();
+    if (it.action === 'apps') return dusk.send('overlay:open', 'launcher');
+    it.confirm ? confirmBox(it.confirm, () => act(it.action, it.arg)) : act(it.action, it.arg);
+  };
+}
+function confirmBox(q, yes) {
+  $('cq').textContent = q; show('confirm');
+  $('cyes').onclick = yes; $('cno').onclick = close;
+}
+
+// ---------- tray (background apps) ----------
+function tray() {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const t = data.tray || [];
+  $('tgrid').innerHTML = t.map((x, i) => `<div class="ti" data-i="${i}" title="${esc(x.tip || x.name)}">${x.icon ? `<img src="${x.icon}">` : '<div class="ph"></div>'}<span>${esc(x.name)}</span><button class="q" title="Quit ${esc(x.name)}">×</button></div>`).join('')
+    || '<div class="tnone">Nothing running in the background</div>';
+  show('tray');
+  const el = $('tray');
+  el.style.left = Math.max(10, Math.min(innerWidth - el.offsetWidth - 10, (data.right || innerWidth) - el.offsetWidth / 2 - 15)) + 'px';
+  el.style.top = (data.y || 40) + 'px';
+}
+$('tgrid').onclick = (e) => {
+  const ti = e.target.closest('.ti'); if (!ti) return;
+  const x = data.tray[+ti.dataset.i];
+  if (e.target.closest('.q')) act('trayquit', x.exe); else act('trayopen', x.path);
+};
+
+// ---------- launcher ----------
+let list = [], sel = 0;
+$('sicon').innerHTML = I.search(18);
+function launcher() {
+  show('launcher'); $('q').value = ''; filter();
+  setTimeout(() => $('q').focus(), 30);
+}
+let lastSig = null;
+function filter() {
+  const q = $('q').value.trim().toLowerCase();
+  list = (data.apps || []).filter((a) => !q || a.name.toLowerCase().includes(q));
+  // names that start with the query come first
+  if (q) list.sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q));
+  sel = 0;
+  // reopening with the same apps and no search: the grid is already there, so don't rebuild hundreds of icons
+  const sig = q + '|' + list.length + '|' + (data.apps || [])[0]?.id;
+  if (sig === lastSig) { $('apps').scrollTop = 0; document.querySelector('.app.sel')?.classList.remove('sel'); return; }
+  lastSig = sig;
+  // the matched part of each name is highlighted
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const hl = (n) => { const i = q ? n.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(n) : esc(n.slice(0, i)) + '<mark>' + esc(n.slice(i, i + q.length)) + '</mark>' + esc(n.slice(i + q.length)); };
+  $('ltitle').textContent = q ? 'Results' : 'All apps';
+  $('lsub').textContent = q ? list.length + (list.length === 1 ? ' app' : ' apps') : '';
+  $('apps').innerHTML = list.map((a, i) => `<div class="app ${i === 0 && q ? 'sel' : ''}" data-i="${i}"><img src="${fileUrl(a.icon)}" loading="lazy"><span>${hl(a.name)}</span></div>`).join('')
+    || `<div class="empty"><b>No apps match “${esc(q)}”</b>Try a shorter name</div>`;
+  $('count').textContent = `${list.length} apps`;
+}
+$('q').oninput = filter;
+$('apps').onclick = (e) => { const el = e.target.closest('.app'); if (el) act('launch', list[+el.dataset.i].id); };
+$('rescan').onclick = () => act('rescan');
+// right-click an app: pin it to the dock (or unpin it)
+$('apps').oncontextmenu = (e) => {
+  e.preventDefault();
+  const el = e.target.closest('.app'); if (!el) return;
+  const a = list[+el.dataset.i], pinned = (cfg.pinned || []).some((p) => p.name === a.name);
+  dusk.send('overlay:open', 'menu', { x: e.screenX, y: e.screenY, items: [
+    { label: 'Open', action: 'launch', arg: a.id },
+    { label: pinned ? 'Unpin from dock' : 'Pin to dock', action: 'pinapp', arg: a.id },
+  ] });
+};
+$('q').onkeydown = (e) => {
+  const cols = Math.max(1, Math.floor($('apps').clientWidth / 130));
+  const mv = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
+  if (mv) { e.preventDefault(); sel = Math.max(0, Math.min(list.length - 1, sel + mv)); }
+  if (e.key === 'Enter' && list[sel]) return act('launch', list[sel].id);
+  if (mv) {
+    document.querySelectorAll('.app').forEach((el, i) => el.classList.toggle('sel', i === sel));
+    document.querySelector('.app.sel')?.scrollIntoView({ block: 'nearest' });
+  }
+};
+dusk.on('apps', (a) => { if (mode === 'launcher') { data.apps = a; filter(); } });
+
+// ---------- switcher ----------
+let swi = 0;
+function switcher() {
+  swi = data.windows.length > 1 ? 1 : 0;   // Alt+Tab lands on the previous window
+  $('switcher').innerHTML = data.windows.map((w, i) => `<div class="win" data-i="${i}"><div class="thumb" style="background-image:url(${thumbs[w.hwnd] || ''})"></div>
+    <div class="lbl">${w.icon ? `<img src="${fileUrl(w.icon)}">` : ''}<span>${w.title}</span></div></div>`).join('');
+  show('switcher'); mark();
+}
+const mark = () => document.querySelectorAll('.win').forEach((el, i) => el.classList.toggle('sel', i === swi));
+dusk.on('switcher', (m) => {
+  if (mode !== 'switcher') return;
+  if (m === 'commit') return act('activate', data.windows[swi].hwnd);
+  swi = (swi + m + data.windows.length) % data.windows.length; mark();
+});
+$('switcher').onclick = (e) => { const el = e.target.closest('.win'); if (el) act('activate', data.windows[+el.dataset.i].hwnd); };
+
+// ---------- control centre ----------
+$('cart').innerHTML = I.music(20);
+$('tnetI').innerHTML = I.wifi(16); $('twidI').innerHTML = I.widgets(16); $('twalI').innerHTML = I.image(16); $('tsetI').innerHTML = I.gear(16);
+document.querySelectorAll('#cmedia [data-k]').forEach((b) => { b.innerHTML = I[b.dataset.k === 'playpause' ? 'play' : b.dataset.k](15); b.onclick = () => dusk.send('media', b.dataset.k); });
+const powerIcons = { lock: ['lock', 'Lock'], sleep: ['moon', 'Sleep'], restart: ['restart', 'Restart'], shutdown: ['power', 'Shut down'] };
+document.querySelectorAll('.power button').forEach((b) => {
+  const [ic, l] = powerIcons[b.dataset.a]; b.innerHTML = I[ic](18) + l;
+  b.onclick = () => b.dataset.c ? confirmBox(b.dataset.c, () => act(b.dataset.a)) : act(b.dataset.a);
+});
+$('twid').onclick = () => dusk.send('action', 'widgets');
+$('twal').onclick = () => act('wallpaper');
+$('tset').onclick = () => act('settings');
+$('tnet').onclick = () => act('netsettings');
+$('cmute').onclick = () => dusk.send('vol:mute');
+$('cvol').oninput = (e) => { dusk.send('vol:set', e.target.value / 100); paintVol(e.target.value / 100); };
+function paintVol(v) { $('cvol').style.setProperty('--p', v * 100 + '%'); $('cpct').textContent = Math.round(v * 100) + '%'; }
+function syncControl() {
+  $('cmute').innerHTML = (vol.m ? I.mute : I.vol)(16);
+  if (document.activeElement !== $('cvol')) { $('cvol').value = Math.round(vol.v * 100); paintVol(vol.v); }
+  $('cmedia').classList.toggle('hidden', !(media && media.title));
+  if (media) { $('cmt').textContent = media.title; $('cma').textContent = media.artist || ''; $('cpp').innerHTML = (media.playing ? I.pause : I.play)(15); }
+  $('twid').classList.toggle('on', !!cfg.widgets); $('twidS').textContent = cfg.widgets ? 'On' : 'Off';
+  if (net) {
+    $('tnet').classList.toggle('on', net.type !== 'offline');
+    $('tnetI').innerHTML = (net.type === 'wifi' ? I.wifi : net.type === 'ethernet' ? I.ether : I.offline)(16);
+    $('tnetT').textContent = net.type === 'offline' ? 'Offline' : net.name;
+    $('tnetS').textContent = net.type === 'wifi' ? `Wi-Fi · ${net.strength}%` : net.type === 'ethernet' ? 'Wired' : 'Not connected';
+  }
+}
+dusk.on('vol', (v) => { vol = v; syncControl(); });
+dusk.on('media', (m) => { media = m; syncControl(); });
+dusk.on('net', (n) => { net = n; syncControl(); });
+function control() {
+  show('control'); syncControl();
+  const el = $('control');
+  el.style.left = Math.min(innerWidth - el.offsetWidth - 10, (data.right || innerWidth) - el.offsetWidth) + 'px';
+  el.style.top = (data.y || 40) + 'px';
+}
+
+// ---------- calendar ----------
+let calOff = 0;
+function cal() { calOff = 0; drawCal(); show('calendar'); const el = $('calendar'); el.style.left = (innerWidth - el.offsetWidth) / 2 + 'px'; el.style.top = (data.y || 40) + 'px'; }
+function drawCal() {
+  const now = new Date(), d = new Date(now.getFullYear(), now.getMonth() + calOff, 1);
+  $('cmon').textContent = d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const first = (d.getDay() + 6) % 7, days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  let h = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x) => `<span class="h">${x}</span>`).join('');
+  const prevDays = new Date(d.getFullYear(), d.getMonth(), 0).getDate();
+  for (let i = first; i > 0; i--) h += `<span class="dim">${prevDays - i + 1}</span>`;
+  for (let n = 1; n <= days; n++) h += `<span class="${calOff === 0 && n === now.getDate() ? 'today' : ''}">${n}</span>`;
+  $('cgrid').innerHTML = h;
+}
+$('cprev').onclick = () => { calOff--; drawCal(); };
+$('cnext').onclick = () => { calOff++; drawCal(); };
+
+// ---------- about ----------
+async function about() {
+  const s = await dusk.invoke('sysinfo');
+  $('about').innerHTML = `${I.logo(54)}<h2>DUSK</h2><div class="v">Version 0.1 · running over Windows</div>
+    <dl><dt>Computer</dt><dd>${s.host}</dd><dt>Processor</dt><dd>${s.cpu}</dd><dt>Memory</dt><dd>${s.ram}</dd><dt>Display</dt><dd>${s.display}</dd><dt>Uptime</dt><dd>${s.uptime}</dd></dl>`;
+  $('about').querySelector('svg').style.margin = '0 auto';
+  show('about');
+}
+</script>
+</body></html>

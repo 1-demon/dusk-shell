@@ -1,0 +1,103 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12px; }
+  .pill { display: flex; align-items: flex-end; gap: 6px; padding: 8px 12px; border-radius: 24px; }
+  .item { position: relative; width: 52px; height: 52px; display: grid; place-items: center; transform-origin: 50% 100%;
+          transition: transform .12s ease-out, margin .12s ease-out; }
+  .item img, .item .ph { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 8px rgba(0,0,0,.35)); pointer-events: none; }
+  .item .ph { display: grid; place-items: center; border-radius: 14px; background: linear-gradient(135deg, #3b2f5c, #241d3a); font-weight: 600; font-size: 18px; }
+  .item.launch { border-radius: 15px; background: linear-gradient(135deg, rgba(247,166,203,.22), rgba(250,170,110,.14)); color: var(--accent); }
+  .item.launch svg { width: 26px; height: 26px; }
+  .item .dot { position: absolute; bottom: -7px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .item .dot.many { width: 12px; margin-left: -6px; border-radius: 3px; }
+  .item.front .dot { background: #fff; box-shadow: 0 0 8px #fff; }
+  .item:active { filter: brightness(.8); }
+  .sep { width: 1px; height: 40px; background: var(--line); margin: 0 4px 6px; }
+  #tip { position: fixed; left: 0; bottom: 0; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap;
+         background: rgba(20,16,34,.95); border: 1px solid var(--line); opacity: 0; transition: opacity .12s; pointer-events: none; }
+</style></head>
+<body>
+<div class="pill glass" id="pill"></div>
+<div id="tip"></div>
+<script src="icons.js"></script>
+<script>
+const pill = document.getElementById('pill'), tip = document.getElementById('tip');
+let items = [], activeKey = null, sig = '';
+
+function render() {
+  const s = JSON.stringify(items.map((i) => [i.key, i.icon, !!i.windows.length, i.windows.length > 1]));
+  if (s === sig) {
+    // same icons: only the focused app changed, so just move the highlight. Rebuilding would reset
+    // the magnification and cut the click bounce short.
+    pill.querySelectorAll('.item').forEach((el) => el.classList.toggle('front', el.dataset.key === activeKey));
+    return;
+  }
+  sig = s;
+  let html = `<div class="item launch" data-key="__launcher" data-name="Apps">${I.grid(26)}</div><div class="sep"></div>`;
+  let sepDone = false;
+  for (const it of items) {
+    if (!it.pinned && !sepDone) { html += '<div class="sep"></div>'; sepDone = true; }
+    const pic = it.icon ? `<img src="${fileUrl(it.icon)}">` : `<div class="ph">${it.name[0] || '?'}</div>`;
+    const dot = it.windows.length ? `<i class="dot ${it.windows.length > 1 ? 'many' : ''}"></i>` : '';
+    html += `<div class="item ${it.key === activeKey ? 'front' : ''}" data-key="${it.key}" data-name="${it.name.replace(/"/g, '&quot;')}">${pic}${dot}</div>`;
+  }
+  pill.innerHTML = html;
+  requestAnimationFrame(() => dusk.send('dock:size', pill.offsetWidth + 160));   // room for magnified icons
+}
+
+dusk.on('windows', ({ items: list, active }) => {
+  items = list;
+  activeKey = active ? active.key : null;
+  render();
+});
+
+// macOS-style magnification: icons near the cursor grow
+pill.addEventListener('mousemove', (e) => {
+  let hovered = null;
+  pill.querySelectorAll('.item').forEach((el) => {
+    const r = el.getBoundingClientRect();
+    const dist = Math.abs(e.clientX - (r.left + r.width / 2));
+    const s = 1 + 0.55 * Math.max(0, 1 - dist / 140);
+    el.style.transform = `scale(${s})`;
+    el.style.margin = `0 ${(s - 1) * 18}px`;
+    if (e.clientX >= r.left && e.clientX <= r.right) hovered = el;
+  });
+  if (hovered) {
+    tip.textContent = hovered.dataset.name;
+    const r = hovered.getBoundingClientRect();
+    tip.style.opacity = 1;
+    tip.style.transform = `translate(${r.left + r.width / 2 - tip.offsetWidth / 2}px, ${-(window.innerHeight - r.top) - 10}px)`;
+  } else tip.style.opacity = 0;
+});
+pill.addEventListener('mouseenter', () => dusk.send('dock:hover', true));
+pill.addEventListener('mouseleave', () => {
+  dusk.send('dock:hover', false);
+  tip.style.opacity = 0;
+  pill.querySelectorAll('.item').forEach((el) => { el.style.transform = ''; el.style.margin = ''; });
+});
+
+pill.addEventListener('click', (e) => {
+  const el = e.target.closest('.item'); if (!el) return;
+  if (el.dataset.key === '__launcher') return dusk.send('overlay:open', 'launcher');
+  el.animate([{ transform: el.style.transform }, { transform: el.style.transform + ' translateY(-12px)' }, { transform: el.style.transform }], { duration: 380, easing: 'ease-out' });
+  dusk.send('dock:click', el.dataset.key);
+});
+pill.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const el = e.target.closest('.item'); if (!el || el.dataset.key === '__launcher') return;
+  const it = items.find((i) => i.key === el.dataset.key);
+  const r = el.getBoundingClientRect();
+  const menu = [
+    ...it.windows.map((w) => ({ icon: 'app', label: w.title.length > 42 ? w.title.slice(0, 40) + '…' : w.title, action: 'activate', arg: w.hwnd })),
+    ...(it.windows.length ? ['-'] : []),
+    ...(it.appId ? [{ icon: 'plus', label: 'New window', action: 'newwin', arg: it.key }] : []),
+    { icon: 'pin', label: it.pinned ? 'Unpin from dock' : 'Keep in dock', action: 'pin', arg: it.key },
+    ...(it.windows.length ? [{ icon: 'x', label: it.windows.length > 1 ? 'Close all windows' : 'Close', action: 'close', arg: it.key }] : []),
+  ];
+  dusk.send('overlay:open', 'menu', { x: window.screenX + r.left, y: window.screenY + r.top - 8, up: true, items: menu });
+});
+</script>
+</body></html>
+
