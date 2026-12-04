@@ -602,7 +602,7 @@ app.whenReady().then(async () => {
   setInterval(() => { N.setTaskbarVisible(false); pin(); }, 1000);
   setInterval(refreshWindows, 1000);   // the dock loop below also refreshes the moment focus changes
   const poll = async () => {
-    helper.call('vol').then((v) => broadcast('vol', v)).catch(() => {});
+    helper.call('vol').then((v) => { curVol = v; broadcast('vol', v); }).catch(() => {});
     helper.call('media').then((m) => broadcast('media', m)).catch(() => {});
   };
   setInterval(poll, 1500); poll();
@@ -625,6 +625,9 @@ app.whenReady().then(async () => {
     F15: () => (overlayMode === 'switcher' ? W.overlay.webContents.send('switcher', -1) : openOverlay('switcher')),
     F16: () => overlayMode === 'switcher' && W.overlay.webContents.send('switcher', 'commit'),
     F17: () => overlayMode && closeOverlay(),
+    F20: () => volKey(0.02),
+    F21: () => volKey(-0.02),
+    F22: () => volKey(0),
     // show desktop: minimise everything, press again to bring the same windows back
     F19: () => {
       const open = dockItems.flatMap((it) => it.windows).filter((w) => !w.minimized);
@@ -695,6 +698,16 @@ function toggleAwake() {
   const { powerSaveBlocker } = require('electron');
   if (keepAwake !== null) { powerSaveBlocker.stop(keepAwake); keepAwake = null; }
   else keepAwake = powerSaveBlocker.start('prevent-display-sleep');
+}
+// volume keys: change it here and show Dusk's own pop-up (step 2%, like Windows)
+let curVol = null;
+async function volKey(step) {
+  try {
+    if (!curVol) curVol = await helper.call('vol');
+    const r = step ? await helper.call('setvol', Math.min(1, Math.max(0, curVol.v + step))) : await helper.call('mute');
+    curVol = r; broadcast('vol', r);
+    W.notify?.webContents.send('osd', r);
+  } catch (e) { console.error('volume key', e); }
 }
 // the top bar's buttons open real Windows menus too
 function barMenu(mode) {

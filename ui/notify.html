@@ -24,6 +24,14 @@
   .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); opacity: .5; animation: life linear forwards; }
   .n:hover .bar { animation-play-state: paused; }
   @keyframes life { from { width: 100%; } to { width: 0; } }
+  /* volume pop-up: one card that updates in place while the key is held */
+  .osd { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--radius); background: var(--glass);
+         border: 1px solid var(--line); box-shadow: var(--shadow); animation: in .2s cubic-bezier(.2, .9, .3, 1.1); }
+  .osd.out { animation: out .2s ease-in forwards; }
+  .osd svg { flex: none; color: var(--accent); }
+  .osd .track { flex: 1; height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+  .osd .fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--warm)); transition: width .08s; }
+  .osd b { width: 38px; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
 </style></head>
 <body><div id="stack"></div>
 <script>
@@ -34,6 +42,21 @@ const url = (p) => (!p ? '' : /^(https?|data|file):/.test(p) ? p : 'file:///' + 
 // tell main how tall the stack is, so the window only covers the cards (the rest of the screen stays clickable)
 const fit = () => requestAnimationFrame(() => dusk.send('notify:size', stack.children.length ? stack.offsetHeight : 0));
 function remove(el) { if (el.dataset.gone) return; el.dataset.gone = 1; el.classList.add('out'); setTimeout(() => { el.remove(); fit(); }, 200); }
+let osd = null, osdT;
+const SPK = (m) => '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/>' + (m ? '<path d="m23 9-6 6M17 9l6 6"/>' : '<path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>') + '</svg>';
+dusk.on('osd', (v) => {
+  if (!osd || osd.dataset.gone) {
+    osd = document.createElement('div'); osd.className = 'osd';
+    osd.innerHTML = '<span class="i"></span><div class="track"><div class="fill"></div></div><b></b>';
+    stack.prepend(osd);
+  }
+  const pct = v.m ? 0 : Math.round(v.v * 100);
+  osd.querySelector('.i').innerHTML = SPK(v.m);
+  osd.querySelector('.fill').style.width = pct + '%';
+  osd.querySelector('b').textContent = v.m ? 'Muted' : pct + '%';
+  fit();
+  clearTimeout(osdT); const el = osd; osdT = setTimeout(() => remove(el), 1500);
+});
 dusk.on('notify', (n) => {
   const el = document.createElement('div');
   el.className = 'n';

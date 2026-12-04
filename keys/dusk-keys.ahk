@@ -48,6 +48,9 @@ winIH.OnKeyDown := (*) => (winUsed := true)
     global winAction := "^!+{F13}"              ; sent once Win is let go, so Windows can't mix it with Win
 }
 ^Esc::Send "{Blind}{Ctrl up}^!+{F13}"              ; Ctrl+Esc (old Start) -> Dusk launcher
+Volume_Up::Send "^!+{F20}"                         ; volume keys -> Dusk's volume pop-up (not Windows' old one)
+Volume_Down::Send "^!+{F21}"
+Volume_Mute::Send "^!+{F22}"
 #a::return                                         ; Action Centre
 #b::return                                         ; focus hidden taskbar tray
 #t::return                                         ; cycle hidden taskbar buttons
