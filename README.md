@@ -7,6 +7,11 @@ A custom desktop shell for **Windows 10** that makes Windows not look like Windo
 - **Top bar:** clock, background-apps tray (with app icons), notification history, network, volume and control menus. It hides automatically when an app covers the top of the screen; rest the mouse at the top edge to bring it back.
 - **Dock:** pinned and running apps in a stable order, with right-click options to keep an app in the dock or close it. It slides away when an app covers it.
 - **Launcher (Win key):** a searchable grid of all your apps. Right-click an app to pin it to the dock.
+- **Launcher extras:** type a sum such as `12*7` or `2^10` to see the answer (Enter copies it). If no app matches, Enter searches the web.
+- **Hot corner:** rest the mouse in the top-left corner of the main screen to open the launcher. You can turn this off in the control menu.
+- **Control menu toggles:** Do Not Disturb keeps notifications in the bell's history without pop-ups. Keep Awake stops the screen and PC from sleeping until you switch it off.
+- **Volume keys** show Dusk's own volume pop-up instead of Windows' old one.
+- **Self-repair:** if part of Dusk crashes, it restarts itself without showing the Windows taskbar in between.
 - **Window switcher (Alt+Tab or Win+Tab):** opens Dusk's own switcher instead of Windows'.
 - **Notifications:** Windows notifications are shown as Dusk-styled cards. Windows' own banners are turned off while Dusk runs and switched back on when it quits.
 - **Windows' own shell UI is replaced:** Win+S, Win+Q, Win+X and Ctrl+Esc open the Dusk launcher. Everyday tools such as Win+E, Win+I, Win+V and Win+Shift+S keep working.
