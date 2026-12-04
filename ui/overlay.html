@@ -238,13 +238,22 @@ function launcher() {
   show('launcher'); $('q').value = ''; filter();
   setTimeout(() => $('q').focus(), 30);
 }
-let lastSig = null;
+let lastSig = null, calc = null;
+// typing a sum (12*7, (3+4)/2, 2^10, 15%) shows the answer; only digits and operators are ever evaluated
+function calcOf(q) {
+  if (!/^[\d\s.+\-*/()%^]+$/.test(q) || !/\d\s*[+\-*/%^]\s*[\d(]/.test(q)) return null;
+  try {
+    const v = Function('return (' + q.replace(/\^/g, '**').replace(/(\d+(?:\.\d+)?)%/g, '($1/100)') + ')')();
+    return Number.isFinite(v) ? String(+v.toFixed(10)) : null;
+  } catch { return null; }
+}
 function filter() {
   const q = $('q').value.trim().toLowerCase();
   list = (data.apps || []).filter((a) => !q || a.name.toLowerCase().includes(q));
   // names that start with the query come first
   if (q) list.sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q));
   sel = 0;
+  calc = calcOf(q);
   // reopening with the same apps and no search: the grid is already there, so don't rebuild hundreds of icons
   const sig = q + '|' + list.length + '|' + (data.apps || [])[0]?.id;
   if (sig === lastSig) { $('apps').scrollTop = 0; document.querySelector('.app.sel')?.classList.remove('sel'); return; }
@@ -253,9 +262,9 @@ function filter() {
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const hl = (n) => { const i = q ? n.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(n) : esc(n.slice(0, i)) + '<mark>' + esc(n.slice(i, i + q.length)) + '</mark>' + esc(n.slice(i + q.length)); };
   $('ltitle').textContent = q ? 'Results' : 'All apps';
-  $('lsub').textContent = q ? list.length + (list.length === 1 ? ' app' : ' apps') : '';
+  $('lsub').textContent = calc !== null ? '= ' + calc + '   ↵ copy' : q ? list.length + (list.length === 1 ? ' app' : ' apps') : '';
   $('apps').innerHTML = list.map((a, i) => `<div class="app ${i === 0 && q ? 'sel' : ''}" data-i="${i}"><img src="${fileUrl(a.icon)}" loading="lazy"><span>${hl(a.name)}</span></div>`).join('')
-    || `<div class="empty"><b>No apps match “${esc(q)}”</b>Try a shorter name</div>`;
+    || (calc !== null ? `<div class="empty"><b style="font-size:34px">${esc(calc)}</b>Enter copies the answer</div>` : `<div class="empty"><b>No apps match “${esc(q)}”</b>Press Enter to search the web</div>`);
   $('count').textContent = `${list.length} apps`;
 }
 $('q').oninput = filter;
@@ -275,7 +284,9 @@ $('q').onkeydown = (e) => {
   const cols = Math.max(1, Math.floor($('apps').clientWidth / 130));
   const mv = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
   if (mv) { e.preventDefault(); sel = Math.max(0, Math.min(list.length - 1, sel + mv)); }
+  if (e.key === 'Enter' && calc !== null) return act('copy', calc);
   if (e.key === 'Enter' && list[sel]) return act('launch', list[sel].id);
+  if (e.key === 'Enter' && $('q').value.trim()) return act('web', $('q').value.trim());
   if (mv) {
     document.querySelectorAll('.app').forEach((el, i) => el.classList.toggle('sel', i === sel));
     document.querySelector('.app.sel')?.scrollIntoView({ block: 'nearest' });

@@ -310,6 +310,8 @@ const actions = {
   activate: (hwnd) => N.activate(hwnd),
   launch: (appId) => launch({ appId }),
   rescan: () => scanApps(true),
+  copy: (s) => require('electron').clipboard.writeText(String(s)),
+  web: (q) => require('electron').shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(q)),
   trayopen: (p) => run(p),          // clicking a tray app brings it up, like clicking its icon in Windows
   trayquit: (exe) => quitApp(exe),
   netsettings: () => run('explorer.exe', ['ms-settings:network-status']),
@@ -401,7 +403,7 @@ function startNotifications() {
       last = Math.max(last, r.id);
       const xml = Buffer.from(r.payload).toString('utf8');
       if (!seen.has(r.app)) { seen.add(r.app); setBanners(true); }   // an app we hadn't muted yet
-      W.notify.webContents.send('notify', parseToast(r));
+      if (!cfg.dnd) W.notify.webContents.send('notify', parseToast(r));   // Do Not Disturb: kept in the bell's history, no pop-up
     }
   }, 700);
 }
@@ -507,6 +509,12 @@ app.whenReady().then(async () => {
       if (vis) { W.overlay.setIgnoreMouseEvents(true); W.overlay.hide(); } else { overlayMode = null; overlayKey = null; }
     }
     const c = screen.getCursorScreenPoint();
+    // hot corner: resting the mouse in the main screen's top-left corner opens the apps (not while a button is held,
+    // and only after a pause, so reaching for an app's File menu doesn't trigger it)
+    if (cfg.hotCorner !== false && c.x <= x && c.y <= y && !N.mouseDown()) {
+      if (!global.cornerSince) global.cornerSince = Date.now();
+      else if (global.cornerSince > 0 && Date.now() - global.cornerSince > 300) { global.cornerSince = -1; if (!overlayMode) openOverlay('launcher'); }
+    } else global.cornerSince = 0;
     const inX = c.x >= x && c.x < x + width;
     const db = W.dock.getBounds();
     const overDock = dockShown && inX && c.y >= y + height - DOCK_RESERVE && c.x >= db.x && c.x < db.x + db.width;
@@ -681,6 +689,13 @@ async function trayMenu(win) {
   if (!win.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: win });
 }
 
+// Keep awake: stops the screen and PC sleeping until switched off (not saved: it ends when Dusk restarts)
+let keepAwake = null;
+function toggleAwake() {
+  const { powerSaveBlocker } = require('electron');
+  if (keepAwake !== null) { powerSaveBlocker.stop(keepAwake); keepAwake = null; }
+  else keepAwake = powerSaveBlocker.start('prevent-display-sleep');
+}
 // the top bar's buttons open real Windows menus too
 function barMenu(mode) {
   const act = (a) => () => actions[a]?.();
@@ -702,6 +717,10 @@ function barMenu(mode) {
     { label: 'Play / pause', click: () => N.mediaKey('playpause') },
     { label: 'Next track', click: () => N.mediaKey('next') },
     { label: 'Previous track', click: () => N.mediaKey('prev') },
+    { type: 'separator' },
+    { label: 'Do not disturb', type: 'checkbox', checked: !!cfg.dnd, click: () => { cfg.dnd = !cfg.dnd; saveCfg(); } },
+    { label: 'Keep awake', type: 'checkbox', checked: keepAwake !== null, click: toggleAwake },
+    { label: 'Hot corner (top-left opens apps)', type: 'checkbox', checked: cfg.hotCorner !== false, click: () => { cfg.hotCorner = cfg.hotCorner === false; saveCfg(); } },
     { type: 'separator' },
     { label: 'Network settings', click: act('netsettings') },
     { label: 'Change wallpaper…', click: act('wallpaper') },
