@@ -1,4 +1,4 @@
-// Win32 calls Dusk needs: list/activate windows, reserve screen edges (AppBars), hide the Windows taskbar.
+﻿// Win32 calls Dusk needs: list/activate windows, reserve screen edges (AppBars), hide the Windows taskbar.
 const koffi = require('koffi');
 const user32 = koffi.load('user32.dll');
 const kernel32 = koffi.load('kernel32.dll');
@@ -86,10 +86,27 @@ function toBottom(hwnd) {
   if (pm) SetWindowPos(pm, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
 }
 
+const FindWindowExW = user32.func('intptr __stdcall FindWindowExW(intptr parent, intptr after, str16 cls, str16 name)');
+const SetWindowLongPtrW = user32.func('intptr __stdcall SetWindowLongPtrW(intptr h, int idx, intptr v)');
+const SetLayeredWindowAttributes = user32.func('bool __stdcall SetLayeredWindowAttributes(intptr h, uint32 key, uint8 alpha, uint32 flags)');
+// every Windows taskbar: the main one and one per extra monitor
+function taskbars() {
+  const out = [FindWindowW('Shell_TrayWnd', null)];
+  for (let h = 0; (h = FindWindowExW(0, h, 'Shell_SecondaryTrayWnd', null)); ) out.push(h);
+  return out.filter(Boolean);
+}
+// Hidden, and also fully see-through: Windows re-shows its taskbar for a moment when focus changes
+// (opening Task Manager, for one), and see-through means even that moment shows nothing.
+const clear = new Set();
 function setTaskbarVisible(show) {
-  for (const cls of ['Shell_TrayWnd', 'Shell_SecondaryTrayWnd']) {
-    const h = FindWindowW(cls, null);
-    if (h && IsWindowVisible(h) !== show) ShowWindow(h, show ? 5 : 0);
+  for (const h of taskbars()) {
+    if (!show && !clear.has(h)) {
+      SetWindowLongPtrW(h, -20, Number(GetWindowLongPtrW(h, -20)) | 0x80000 /* LAYERED */);
+      SetLayeredWindowAttributes(h, 0, 0, 2 /* ALPHA */); clear.add(h);
+    } else if (show) {
+      SetLayeredWindowAttributes(h, 0, 255, 2); clear.delete(h);
+    }
+    if (IsWindowVisible(h) !== show) ShowWindow(h, show ? 5 : 0);
   }
 }
 

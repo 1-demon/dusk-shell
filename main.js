@@ -489,6 +489,7 @@ app.whenReady().then(async () => {
   setInterval(() => {
     if (W.dock.isDestroyed()) return;
     const fg = N.foreground();
+    N.setTaskbarVisible(false);   // cheap; catches Windows re-showing its taskbars within 150ms
     if (fg !== global.seenFg) { global.seenFg = fg; refreshWindows(); }
     // the app that decides whether bar/dock hide: the focused app, or the last one if a bar or the dock
     // has focus; none when a Dusk desktop has focus (then everything shows)
