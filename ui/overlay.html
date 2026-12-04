@@ -251,7 +251,9 @@ function filter() {
   const q = $('q').value.trim().toLowerCase();
   list = (data.apps || []).filter((a) => !q || a.name.toLowerCase().includes(q));
   // names that start with the query come first
-  if (q) list.sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q));
+  // then the apps you open most
+  const uses = (a) => (cfg.uses || {})[a.id] || 0;
+  if (q) list.sort((a, b) => (b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)) || uses(b) - uses(a));
   sel = 0;
   calc = calcOf(q);
   // reopening with the same apps and no search: the grid is already there, so don't rebuild hundreds of icons

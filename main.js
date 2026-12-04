@@ -308,7 +308,10 @@ const actions = {
   close: (key) => dockItems.find((i) => i.key === key)?.windows.forEach((w) => N.closeWindow(w.hwnd)),
   newwin: (key) => { const it = dockItems.find((i) => i.key === key); if (it) launch(it); },
   activate: (hwnd) => N.activate(hwnd),
-  launch: (appId) => launch({ appId }),
+  launch: (appId) => {
+    cfg.uses = cfg.uses || {}; cfg.uses[appId] = (cfg.uses[appId] || 0) + 1; saveCfg();   // ranks search results
+    launch({ appId });
+  },
   rescan: () => scanApps(true),
   copy: (s) => require('electron').clipboard.writeText(String(s)),
   web: (q) => require('electron').shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(q)),

@@ -45,7 +45,10 @@ $('cc').innerHTML = I.sliders(16);
 $('net').innerHTML = I.wifi(16);
 $('bg').innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>';
 // like Windows' hidden-icons arrow: apps running in the background, each one can be quit
-$('bell').innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+const BELL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+const BELL_OFF = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3A6 6 0 0 1 18 8a21 21 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a5 5 0 0 1 .3-1.6"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>';
+$('bell').innerHTML = BELL;
+dusk.on('config', (c) => { $('bell').innerHTML = c.dnd ? BELL_OFF : BELL; $('bell').title = c.dnd ? 'Notifications (Do Not Disturb is on)' : 'Notifications'; });
 $('bell').onmousedown = (e) => e.button === 0 && dusk.send('overlay:open', 'notifs', at($('bell')));
 $('bg').onmousedown = (e) => e.button === 0 && dusk.send('overlay:open', 'bgapps', at($('bg')));
 
